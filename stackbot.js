@@ -26,9 +26,10 @@ const PIECES = [ // same shapes and order as public/game.js (the shared queue de
   ['6', [[1,0,0],[1,1,1],[0,0,0]]],
   ['7', [[0,0,1],[1,1,1],[0,0,0]]],
 ];
-const WEIGHTS = { A: 6, C: 6, R: 4, Q: 3, G: 1.5, B: 3, H: 3, D: 3, I: 3, S: 0.7, N: 0.7 }; // same as game.js
+const WEIGHTS = { A: 6, C: 6, R: 4, Q: 3, G: 1.5, B: 3, H: 3, D: 3, I: 3, O: 5, S: 0.7, N: 0.7 }; // same as game.js
 const SP_KEYS = Object.keys(WEIGHTS), BONUS_KEYS = SP_KEYS.filter(k => !'ACDH'.includes(k));
 const MAX_INV = 5, COUNTDOWN_MS = 3000;
+const BOMB_RADIUS = 3; // same as game.js
 const HELPFUL = new Set(['C', 'N', 'G']);          // good for whoever gets them
 const LEVELS = {
   // mistake: picks the 2nd..(1+spread)th best spot instead of the best; blunder: a random spot
@@ -75,6 +76,12 @@ function garbageRow(withSpecials, chance = 0.7) {
     for (let i = 0; i < count; i++) { const filled = row.map((c, x) => c === '8' ? x : -1).filter(x => x >= 0); row[filled[rnd(filled.length)]] = randomSpecial(); }
   }
   return row;
+}
+// Bomb: every O block on the board blows up a circle around itself (other O blocks caught in it go off too)
+function explode(b) {
+  const spots = []; b.forEach((r, y) => r.forEach((c, x) => c === 'O' && spots.push({ x, y })));
+  for (const s of spots) b.forEach((r, y) => r.forEach((c, x) => { if ((x - s.x) ** 2 + (y - s.y) ** 2 <= BOMB_RADIUS ** 2) r[x] = '.'; }));
+  return spots;
 }
 // column heights, holes and the tallest column of a board (also used to size up other players)
 function shape(board) {
@@ -246,6 +253,7 @@ class StackBot {
       case 'G': for (let x = 0; x < W; x++) { const col = []; for (let y = 0; y < H; y++) if (b[y][x] !== '.') col.push(b[y][x]); for (let y = H - 1; y >= 0; y--) b[y][x] = col.length ? col.pop() : '.'; }
         for (let y = H - 1; y >= 0; y--) if (b[y].every(c => c !== '.')) { b.splice(y, 1); b.unshift(emptyRow()); y++; } break;
       case 'B': { const sp = []; b.forEach((r, y) => r.forEach((c, x) => isSpecial(c) && sp.push([x, y]))); for (let i = 0; i < 3 && sp.length; i++) { const [x, y] = sp.splice(rnd(sp.length), 1)[0]; b[y][x] = '8'; } break; }
+      case 'O': explode(b); break;
       case 'H': this.hasteUntil = Math.max(this.hasteUntil, now) + 10000; break;
       case 'D': if (this.darkUntil < now) this.darkBoard = this.board.map(r => r.slice()); // what it remembers
         this.darkUntil = Math.max(this.darkUntil, now) + 4000; break;
@@ -385,7 +393,7 @@ class StackBot {
       return pool.length ? fire(pool[rnd(pool.length)]) : skip();
     }
     const mine = shape(this.board);
-    const sized = foes.map(p => ({ p, ...shape(deserialize(this.boards.get(p.id) || '')), specials: [...(this.boards.get(p.id) || '')].filter(isSpecial).length }));
+    const sized = foes.map(p => ({ p, ...shape(deserialize(this.boards.get(p.id) || '')), specials: [...(this.boards.get(p.id) || '')].filter(isSpecial).length, bombs: [...(this.boards.get(p.id) || '')].filter(c => c === 'O').length }));
     // team mode: a teammate about to top out may get the Clear Line / Nuke / Gravity instead (medium and insane
     // only). The bot decides once per teammate in trouble (yes / no for the next few seconds), so it's a
     // judgement call rather than a coin flip every tick; it never gives one away while its own stack is worse.
@@ -400,6 +408,13 @@ class StackBot {
           this.rescue = { id: m.p.id, yes: Math.random() < (this.level === 'insane' ? 0.85 : 0.6), until: now + 4000 };
         if (this.rescue.yes) return fire(m.p);
       }
+    }
+    // Bomb (medium and insane): only worth firing at someone with an O block on their board: insane picks whoever
+    // has the most, medium any of them. With nobody to hit it waits, until it holds up 3 specials (then discarded).
+    if (s === 'O') {
+      const armed = sized.filter(f => f.bombs).sort((a, b) => b.bombs - a.bombs || b.max - a.max);
+      if (armed.length) return fire(armed[this.level === 'insane' ? 0 : rnd(armed.length)].p);
+      return this.inventory.length >= 3 ? skip() : undefined;
     }
     if (this.level === 'medium') { // as soon as it gets them: good ones on itself, bad ones on a random opponent
       if (HELPFUL.has(s)) return fire(me);
@@ -463,4 +478,4 @@ function addBot(roomCode, level, taken, connect) {
   return bot;
 }
 
-module.exports = { addBot, LEVELS, _internals: { placements, score, shape, StackBot, deserialize, makeQueue, PIECES, makeStyle } };
+module.exports = { addBot, LEVELS, _internals: { placements, score, shape, StackBot, deserialize, makeQueue, PIECES, makeStyle, explode } };

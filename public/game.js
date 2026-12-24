@@ -22,12 +22,15 @@ const SPECIALS = {
   H: ['Haste',        '#ff66d9', 'Target pieces fall 3x faster for 10 seconds', 3],
   D: ['Darkness',     '#3b3363', 'Blacks out the target board for 4 seconds (only the falling piece stays faintly visible)', 3, '#fff'],
   I: ['Inverted',     '#19d3b5', 'Scrambles the target\'s controls for 5 seconds (left/right swap, rotations reverse, up/down swap) and shuffles their piece colours', 3],
+  O: ['Bomb',         '#ff5a1f', 'Every O block on the target board explodes, blowing up a big circle around it. Does nothing if they have no O', 5],
   S: ['Switch',       '#fff36b', 'Switches your whole board with the target', 0.7],
   N: ['Nuke',         '#ffffff', 'Wipes the target board completely clean', 0.7],
 };
 const SP_KEYS = Object.keys(SPECIALS);
 const MAX_INV = 5; // collecting past this drops the oldest (next-to-fire) specials
 const DARKNESS_MS = 4000;
+const BOMB_RADIUS = 3; // Bomb: blast circle in cells (3 = 7 wide, up to 29 blocks). Same as in stackbot.js
+const BLAST_MS = 550;  // how long the explosion is drawn
 const SLOT_COLORS = ['', '#ff5470', '#30d5ff', '#4cde6c', '#ffd23f', '#b45cff', '#ff9a3c'];
 const badge = (n, big) => `<span class="slot${big ? ' big' : ''}" style="background:${SLOT_COLORS[n]}">${n}</span>`;
 // Numbers are per viewer: you are always 1 on your own screen, everyone else is 2, 3, ... in join-slot order.
@@ -197,6 +200,14 @@ function fixPiece() { // keep active piece out of blocks after the board changes
 // ---------- specials ----------
 const stack = (until, ms) => Math.max(until, performance.now()) + ms;
 let darkStart = 0;
+let blasts = []; // bombs that just went off on your board: {x, y, at}, drawn as explosions for BLAST_MS
+// Bomb: every O block on the board blows up a circle around itself (other O blocks caught in it go off too).
+// Returns where they went off. Same as explode() in stackbot.js.
+function explode(b) {
+  const spots = []; b.forEach((r, y) => r.forEach((c, x) => c === 'O' && spots.push({ x, y })));
+  for (const s of spots) b.forEach((r, y) => r.forEach((c, x) => { if ((x - s.x) ** 2 + (y - s.y) ** 2 <= BOMB_RADIUS ** 2) r[x] = '.'; }));
+  return spots;
+}
 function applySpecial(s) {
   switch (s) {
     case 'A': addGarbage(1, false); break;
@@ -219,6 +230,7 @@ function applySpecial(s) {
       for (let i = 0; i < 3 && sp.length; i++) { const [x, y] = sp.splice((Math.random() * sp.length) | 0, 1)[0]; board[y][x] = '8'; }
       break;
     }
+    case 'O': { const at = performance.now(); blasts = explode(board).map(s => ({ ...s, at })); break; }
     // timed specials stack: a second one adds its full time to whatever is left
     case 'H': hasteUntil = stack(hasteUntil, 10000); break;
     case 'D': if (darkUntil < performance.now()) darkStart = performance.now(); darkUntil = stack(darkUntil, DARKNESS_MS); break;
@@ -282,7 +294,7 @@ function die() {
   setStatus('You topped out!');
 }
 function startGame(seed) {
-  board = newBoard(); queue = makeQueue(seed); inventory = []; lines = 0; level = 1; hasteUntil = 0; darkUntil = 0; invertUntil = 0; invertColors = null;
+  board = newBoard(); queue = makeQueue(seed); inventory = []; lines = 0; level = 1; hasteUntil = 0; darkUntil = 0; invertUntil = 0; invertColors = null; blasts = [];
   held = null; holdUsed = false;
   playing = true; dropAcc = 0; countdownEnd = performance.now() + COUNTDOWN_MS; spawn(); renderInv(); updateStats(); syncBoard();
   boards.clear();
@@ -340,6 +352,16 @@ function draw() {
     let gy = piece.y; while (!collides(piece.m, piece.x, gy + 1)) gy++;
     piece.m.forEach((r, y) => r.forEach((v, x) => { if (v) drawCell(piece.id, piece.x + x, gy + y, CELL, ctx, 0.2); }));
     piece.m.forEach((r, y) => r.forEach((v, x) => { if (v) drawCell(piece.id, piece.x + x, piece.y + y, CELL, ctx); }));
+  }
+  // Bomb: a quick fireball over each blown-up circle, with a shock ring spreading out of it
+  for (const b of playing ? blasts : []) {
+    const age = (performance.now() - b.at) / BLAST_MS;
+    if (age >= 1) continue;
+    const bx = (b.x + 0.5) * CELL, by = (b.y + 0.5) * CELL, R = (BOMB_RADIUS + 0.5) * CELL, grow = 1 - (1 - age) ** 3;
+    ctx.save(); ctx.globalAlpha = 1 - age;
+    for (const [c, f] of [['#ff5a1f', 1], ['#ffcc33', 0.68], ['#ffffff', 0.36]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(bx, by, R * f * grow, 0, Math.PI * 2); ctx.fill(); }
+    ctx.strokeStyle = '#ffcc33'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(bx, by, R * 1.4 * grow, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
   }
   if (performance.now() < hasteUntil) { ctx.fillStyle = 'rgba(255,102,217,.08)'; ctx.fillRect(0, 0, W * CELL, H * CELL); }
   // Darkness: black out the stack and ghost (fades in/out), leaving only a faint outline of the falling piece

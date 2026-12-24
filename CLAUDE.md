@@ -183,7 +183,11 @@ New games must call the same `leaveRoom()` pattern.
   D Darkness (target board blacked out ~4s), I Inverted (target's controls scrambled 5s: left/right,
   rotations and up/down swap; hard drop unchanged; on the target's own screen every piece colour 1-7 is
   swapped for another for as long as it lasts (`invertColors`, board/falling piece/Next/Saved; grey garbage squares each get a
-  random piece colour, fixed per square; opponent boards keep their colours)), S Switch, N Nuke. N/G/S are rarer than the rest.
+  random piece colour, fixed per square; opponent boards keep their colours)), O Bomb (every O block sitting on
+  the target's board explodes and wipes out a circle around it: `BOMB_RADIUS` 3 = 7 wide, up to 29 blocks,
+  removed for good, no gravity after; no O on their board = nothing happens and the bomb is used up; weight 5, a
+  little more common, since it needs O blocks around to work; `explode` in both `public/game.js` and
+  `stackbot.js`, keep them the same), S Switch, N Nuke. N/G/S are rarer than the rest.
 - **Bots** (`stackbot.js`): the host adds them between games from the room panel (**＋ Easy / ＋ Medium /
   ＋ Insane** under the player list, `{t:'addbot', level}`); whoever is host can remove one at any time,
   mid-game too (×, `{t:'removebot', id}`; mid-game it counts as out); never in daily runs; up to the 6-player
@@ -203,7 +207,9 @@ New games must call the same `leaveRoom()` pattern.
   once. Insane: usually ~1 s per piece, often 0.75 s (60/40), 5% slips, saves C/N/G for emergencies (or a full
   hand), Switch only to steal a much better board, finishes off players near the top, otherwise hits the biggest
   threat: other insane bots first in most cases, then people, then medium/easy bots, scaled by how well they're
-  doing, with some randomness (Blank: whoever has the most specials). Bots target bots and people alike. Insane bots never take the first-tetris bonus
+  doing, with some randomness (Blank: whoever has the most specials). Medium and insane only fire a Bomb at an opponent
+  with an O block on their board (insane: whoever has the most) and otherwise hold it until they have 3 specials,
+  then discard it; easy fires it at anyone. Bots target bots and people alike. Insane bots never take the first-tetris bonus
   (their 4-line clear sends the normal 3 and leaves the bonus up for people and easy/medium bots). A bot slower than the falling piece only gets part of its move done (so only insane
   copes at high levels); Haste speeds their pieces up. Darkness: they plan on the board they remember from
   when it went dark (`darkBoard`; later garbage is invisible) and slip up much more, at every difficulty.
